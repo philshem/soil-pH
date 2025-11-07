@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Swiss Forest Topsoil pH</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <style>
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f5f5f5;
+      color: #222;
+    }
+
+    #map {
+      height: 100%;
+      width: 100%;
+    }
+
+    .hex-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      transition: width 0.2s ease, height 0.2s ease;
+    }
+
+    .hex-icon.hex-small {
+      width: 18px;
+      height: 18px;
+    }
+
+    .hex-icon.hex-default {
+      width: 24px;
+      height: 24px;
+    }
+
+    .hex-icon.hex-large {
+      width: 28px;
+      height: 28px;
+    }
+
+    .hex-marker {
+      width: 100%;
+      height: 100%;
+      opacity: 0.85;
+      clip-path: polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%);
+      border: none;
+      box-shadow: none;
+    }
+
+    .leaflet-control-layers-expanded {
+      max-height: 260px;
+      overflow-y: auto;
+    }
+
+    .map-title {
+      position: absolute;
+      top: 12px;
+      left: 64px;
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.92);
+      padding: 8px 12px;
+      border-radius: 4px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+      font-size: 0.95rem;
+    }
+
+    .legend {
+      line-height: 1.35;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 4px;
+      font-size: 0.85rem;
+    }
+
+    .legend-swatch {
+      width: 18px;
+      height: 18px;
+      border-radius: 3px;
+      border: 1px solid rgba(0, 0, 0, 0.18);
+    }
+
+    .legend-item-button {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 4px;
+      font-size: 0.85rem;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      padding: 3px 2px;
+      color: inherit;
+      opacity: 0.45;
+      transition: opacity 0.2s ease, transform 0.15s ease;
+    }
+
+    .legend-item-button.legend-active {
+      opacity: 1;
+      font-weight: 600;
+    }
+
+    .legend-item-button:hover {
+      opacity: 0.75;
+    }
+
+    .legend-item-button:focus-visible {
+      outline: 2px solid rgba(50, 120, 200, 0.7);
+      outline-offset: 2px;
+    }
+
+    .locate-button {
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid rgba(0, 0, 0, 0.2);
+      border-radius: 4px;
+      padding: 6px 10px;
+      cursor: pointer;
+      font-size: 0.8rem;
+      color: #222;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .locate-button:hover,
+    .locate-button:focus {
+      background: rgba(255, 255, 255, 0.98);
+      outline: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="map" role="region" aria-label="Swiss forest topsoil pH map"></div>
+  <div class="map-title">
+    <strong>Swiss Forest Topsoil pH (0–5 cm)</strong>
+    <div style="font-size: 0.8rem; opacity: 0.75;">Data source: WSL SoilMaps (identification grid)</div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    if (!window.L) {
+      console.error('Leaflet library failed to load.');
+      const warning = document.createElement('div');
+      warning.textContent = 'Leaflet failed to load. Check your network connection or try reloading.';
+      warning.style.position = 'absolute';
+      warning.style.top = '50%';
+      warning.style.left = '50%';
+      warning.style.transform = 'translate(-50%, -50%)';
+      warning.style.background = 'rgba(0,0,0,0.85)';
+      warning.style.color = '#fff';
+      warning.style.padding = '12px 18px';
+      warning.style.borderRadius = '6px';
+      warning.style.zIndex = '2000';
+      document.body.appendChild(warning);
+      throw new Error('Leaflet not available');
+    }
+
+    const initialCenter = [47.3769, 8.5417]; // Zürich
+    const initialZoom = 11;
+
+    const map = L.map('map', {
+      zoomSnap: 0.25,
+      zoomDelta: 0.5,
+    }).setView(initialCenter, initialZoom);
+
+    const baseLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    });
+    baseLayer.addTo(map);
+
+    let userLocationLayer = null;
+
+    map.on('locationfound', function (event) {
+      if (userLocationLayer) {
+        userLocationLayer.remove();
+      }
+
+      const accuracyRadius = event.accuracy || 120;
+      const marker = L.marker(event.latlng, {
+        icon: L.divIcon({
+          className: 'hex-icon leaflet-div-icon hex-small',
+          html: '<div class="hex-marker" style="background:#ff5959;"></div>',
+          iconSize: [18, 18],
+          iconAnchor: [9, 9],
+        }),
+        title: 'Your location',
+      }).bindPopup('You are here');
+
+      const circle = L.circle(event.latlng, {
+        radius: accuracyRadius,
+        color: '#ff5959',
+        weight: 1,
+        fillColor: '#ff5959',
+        fillOpacity: 0.15,
+      });
+
+      userLocationLayer = L.layerGroup([circle, marker]).addTo(map);
+      const targetZoom = Math.max(map.getZoom(), 11);
+      map.flyTo(event.latlng, targetZoom, { duration: 0.8 });
+    });
+
+    map.on('locationerror', function (event) {
+      console.error('Location error:', event.message);
+      alert('Unable to locate you. Check browser permissions.');
+    });
+
+  const locateControl = L.control({ position: 'bottomright' });
+    locateControl.onAdd = function () {
+      const container = L.DomUtil.create('div', 'leaflet-control');
+      const button = L.DomUtil.create('button', 'locate-button', container);
+      button.type = 'button';
+    button.innerHTML = '<span aria-hidden="true">📍</span><span>Locate me</span>';
+
+      L.DomEvent.disableClickPropagation(container);
+
+      button.addEventListener('click', function () {
+        map.locate({ enableHighAccuracy: true, timeout: 10000 });
+      });
+
+      return container;
+    };
+    locateControl.addTo(map);
+
+    const colorScale = [
+      { max: 6.2, color: '#7ad151', label: '6.0 – 6.2' },
+      { max: 6.4, color: '#54c568', label: '6.2 – 6.4' },
+      { max: 6.6, color: '#2fb47c', label: '6.4 – 6.6' },
+      { max: 6.8, color: '#1f968b', label: '6.6 – 6.8' },
+      { max: 7.0, color: '#365c8d', label: '6.8 – 7.0' },
+      { max: 7.2, color: '#46327e', label: '7.0 – 7.2' },
+      { max: Number.POSITIVE_INFINITY, color: '#000000', label: '> 7.2' },
+    ];
+
+    const activeBins = colorScale.map(function (_, idx) {
+      return idx >= 3;
+    });
+    const binLayers = colorScale.map(function () {
+      return L.layerGroup();
+    });
+    const latLngsByBin = colorScale.map(function () {
+      return [];
+    });
+
+    function colorForValue(pH) {
+      const entry = colorScale.find(function (scaleItem) {
+        return pH < scaleItem.max;
+      });
+      return entry ? entry.color : '#666';
+    }
+
+    function updateBinVisibility() {
+      binLayers.forEach(function (layerGroup, idx) {
+        const shouldShow = activeBins[idx] && layerGroup.getLayers().length > 0;
+        const isShown = map.hasLayer(layerGroup);
+        if (shouldShow && !isShown) {
+          layerGroup.addTo(map);
+        } else if (!shouldShow && isShown) {
+          layerGroup.removeFrom(map);
+        }
+      });
+    }
+
+    function focusOnLatLngs(latLngs) {
+      if (!Array.isArray(latLngs) || latLngs.length === 0) {
+        return;
+      }
+      if (latLngs.length === 1) {
+        map.setView(latLngs[0], Math.max(map.getZoom(), 11));
+        return;
+      }
+      map.fitBounds(L.latLngBounds(latLngs), { padding: [24, 24] });
+    }
+
+  fetch('ph_topsoil_high_small.geojson.gz')
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error('Failed to load GeoJSON data.');
+        }
+
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error('Browser lacks gzip support. Please use a modern browser.');
+        }
+
+        if (response.body) {
+          const decompressed = response.body.pipeThrough(new DecompressionStream('gzip'));
+          return new Response(decompressed).json();
+        }
+
+        return response.arrayBuffer().then(function (buffer) {
+          const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+          return new Response(stream).json();
+        });
+      })
+      .then((geojson) => {
+        if (!geojson || !Array.isArray(geojson.features)) {
+          throw new Error('GeoJSON is missing features array.');
+        }
+
+        const totalFeatures = geojson.features.length;
+        const smallThreshold = 400;
+        const largeThreshold = 2000;
+
+        const allLatLngs = [];
+
+        geojson.features.forEach(function (feature) {
+          if (!feature || !feature.geometry || feature.geometry.type !== 'Point') {
+            return;
+          }
+
+          const coords = Array.isArray(feature.geometry.coordinates)
+            ? feature.geometry.coordinates
+            : [];
+          if (coords.length < 2) {
+            return;
+          }
+
+          const lon = coords[0];
+          const lat = coords[1];
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+            return;
+          }
+
+          const latlng = L.latLng(lat, lon);
+          allLatLngs.push(latlng);
+
+          const props = feature.properties || {};
+          const ph = typeof props.ph_0_5_cm === 'number' ? props.ph_0_5_cm : NaN;
+          const color = Number.isFinite(ph) ? colorForValue(ph) : '#666';
+          const hasLatLon = Number.isFinite(lat) && Number.isFinite(lon);
+          const formattedLatLon = hasLatLon ? `${lat.toFixed(5)}, ${lon.toFixed(5)}` : 'n/a';
+          const mapsHref = hasLatLon
+            ? `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(5)},${lon.toFixed(5)}&zoom=15`
+            : null;
+
+          let sizeClass = 'hex-default';
+          if (totalFeatures >= largeThreshold) {
+            sizeClass = 'hex-small';
+          } else if (totalFeatures <= smallThreshold) {
+            sizeClass = 'hex-large';
+          }
+
+          const iconSize = sizeClass === 'hex-small' ? 18 : sizeClass === 'hex-large' ? 28 : 24;
+          const anchor = Math.round(iconSize / 2);
+
+          const icon = L.divIcon({
+            className: `hex-icon leaflet-div-icon ${sizeClass}`,
+            html: `<div class="hex-marker" style="background:${color};"></div>`,
+            iconSize: [iconSize, iconSize],
+            iconAnchor: [anchor, anchor],
+            popupAnchor: [0, -Math.round(iconSize * 0.35)],
+          });
+
+          const lines = [
+            `<strong>pH:</strong> ${Number.isFinite(ph) ? ph.toFixed(2) : 'n/a'}`,
+            hasLatLon
+              ? `<strong></strong> <a href="${mapsHref}" target="_blank" rel="noopener">${formattedLatLon}</a>`
+              : `<strong></strong> ${formattedLatLon}`,
+          ];
+
+          const marker = L.marker(latlng, { icon }).bindPopup(lines.join('<br />'));
+
+          const binIndex = Number.isFinite(ph)
+            ? colorScale.findIndex(function (scaleItem) {
+                return ph < scaleItem.max;
+              })
+            : -1;
+          const targetIndex = binIndex >= 0 ? binIndex : colorScale.length - 1;
+
+          binLayers[targetIndex].addLayer(marker);
+          latLngsByBin[targetIndex].push(latlng);
+        });
+
+        console.info(`Loaded ${totalFeatures} sample points.`);
+
+        updateBinVisibility();
+
+        const initialLatLngs = [];
+        latLngsByBin.forEach(function (coords, idx) {
+          if (activeBins[idx]) {
+            Array.prototype.push.apply(initialLatLngs, coords);
+          }
+        });
+
+        const focusLatLngs = initialLatLngs.length > 0 ? initialLatLngs : allLatLngs;
+        focusOnLatLngs(focusLatLngs);
+
+        const legend = L.control({ position: 'bottomleft' });
+        legend.onAdd = function () {
+          const div = L.DomUtil.create('div', 'leaflet-control leaflet-bar legend');
+          const wrapper = document.createElement('div');
+          wrapper.style.padding = '8px 10px 6px 10px';
+          wrapper.style.background = 'rgba(255,255,255,0.94)';
+          wrapper.style.borderRadius = '4px';
+          wrapper.style.boxShadow = '0 2px 5px rgba(0,0,0,0.2)';
+
+          const title = document.createElement('div');
+          title.style.fontWeight = '600';
+          title.style.marginBottom = '6px';
+          title.textContent = 'pH scale';
+          wrapper.appendChild(title);
+
+          colorScale.forEach(function (scaleItem, idx) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'legend-item-button';
+            if (activeBins[idx]) {
+              button.classList.add('legend-active');
+            }
+            button.innerHTML = `
+              <span class="legend-swatch" style="background: ${scaleItem.color};"></span>
+              <span>${scaleItem.label}</span>
+            `;
+            button.addEventListener('click', function () {
+              activeBins[idx] = !activeBins[idx];
+              button.classList.toggle('legend-active', activeBins[idx]);
+              updateBinVisibility();
+            });
+            wrapper.appendChild(button);
+          });
+
+          div.appendChild(wrapper);
+          return div;
+        };
+        legend.addTo(map);
+      })
+      .catch((error) => {
+        console.error(error);
+        alert('Unable to display the pH layer. Check the console for details.');
+      });
+  </script>
+</body>
+</html>
